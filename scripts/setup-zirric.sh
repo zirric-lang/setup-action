@@ -216,8 +216,22 @@ else
   case "$EXT" in
     tar.gz) tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "${TMP_DIR}/extract" ;;
     zip)
-      if have unzip; then unzip -q "${TMP_DIR}/${ARCHIVE}" -d "${TMP_DIR}/extract"
-      else tar -xf "${TMP_DIR}/${ARCHIVE}" -C "${TMP_DIR}/extract"
+      # Git Bash on Windows runners has no unzip, and its tar is GNU tar, which
+      # cannot read zip. Windows ships bsdtar as System32\tar.exe, which can.
+      win_tar="${SYSTEMROOT:-${WINDIR:-C:/Windows}}/System32/tar.exe"
+      if have cygpath; then win_tar="$(cygpath -u "$win_tar")"; fi
+      if have unzip; then
+        unzip -q "${TMP_DIR}/${ARCHIVE}" -d "${TMP_DIR}/extract"
+      elif [ -x "$win_tar" ]; then
+        if have cygpath; then
+          "$win_tar" -xf "$(cygpath -w "${TMP_DIR}/${ARCHIVE}")" -C "$(cygpath -w "${TMP_DIR}/extract")"
+        else
+          "$win_tar" -xf "${TMP_DIR}/${ARCHIVE}" -C "${TMP_DIR}/extract"
+        fi
+      elif grep -q bsdtar <<<"$(tar --version 2>/dev/null)"; then
+        tar -xf "${TMP_DIR}/${ARCHIVE}" -C "${TMP_DIR}/extract"
+      else
+        die "cannot extract ${ARCHIVE}: install unzip or bsdtar"
       fi
       ;;
   esac
