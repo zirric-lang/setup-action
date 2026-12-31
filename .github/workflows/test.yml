@@ -13,14 +13,38 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        zirric-version: [latest, v0.3.0]
     steps:
       - uses: actions/checkout@v7
 
       - id: zirric
-        uses: zirric-lang/setup-action@main
+        uses: ./
+        with:
+          zirric-version: ${{ matrix.zirric-version }}
+
+      - name: Report resolved version
+        shell: bash
+        run: |
+          echo "version: ${{ steps.zirric.outputs.zirric-version }}"
+          echo "binary:  ${{ steps.zirric.outputs.zirric-bin }}"
+          echo "cached:  ${{ steps.zirric.outputs.cache-hit }}"
 
       - name: Run a Zirric program
         shell: bash
-        run: |
-          echo "installed ${{ steps.zirric.outputs.zirric-version }}"
+        run: zirric run examples/hello.zirr
+
+  version-file:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - run: echo "0.3.0" > .zirric-version
+
+      - id: zirric
+        uses: ./
+        with:
+          zirric-version-file: .zirric-version
+
+      - run: |
+          test "${{ steps.zirric.outputs.zirric-version }}" = "0.3.0"
           zirric run examples/hello.zirr

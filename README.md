@@ -3,8 +3,8 @@
 A setup action that installs the [Zirric](https://zirric.knabel.dev) toolchain,
 puts `zirric` on `PATH` and exports `ZIRRIC_PATH`.
 
-Works with [Forgejo Actions](https://forgejo.org/docs/latest/user/actions/) and
-GitHub Actions. It is a composite action driven by a single POSIX-ish bash
+Works with GitHub Actions and
+[Forgejo Actions](https://forgejo.org/docs/latest/user/actions/). It is a composite action driven by a single POSIX-ish bash
 script, so it needs no Node.js runtime and no bundled `dist/`.
 
 ## Usage
@@ -12,7 +12,7 @@ script, so it needs no Node.js runtime and no bundled `dist/`.
 ```yaml
 jobs:
   test:
-    runs-on: docker
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: zirric-lang/setup-action@v1
@@ -24,16 +24,28 @@ jobs:
         run: zirric test
 ```
 
-On GitHub the same action is used as `zirric-lang/setup-action@v1` if you
-mirror this repository there; on Forgejo, actions from other instances are
-referenced by their full URL as shown above.
+On Forgejo, actions from other instances are referenced by their full URL:
+
+```yaml
+- uses: https://github.com/zirric-lang/setup-action@v1
+```
+
+Releases are downloaded from
+[github.com/zirric-lang/zirric](https://github.com/zirric-lang/zirric/releases)
+by default. To install from a Forgejo instance instead, set `forge-url`:
+
+```yaml
+- uses: https://github.com/zirric-lang/setup-action@v1
+  with:
+    forge-url: https://code.knabel.dev
+```
 
 Pin a specific release:
 
 ```yaml
 - uses: zirric-lang/setup-action@v1
   with:
-    zirric-version: v0.1.0
+    zirric-version: v0.3.0
 ```
 
 `latest` resolves to the newest stable release. Opt into alphas and betas with
@@ -72,9 +84,9 @@ Use the outputs:
 | `zirric-version`      | `latest`                                     | Tag (`v0.1.0`), bare version (`0.1.0`) or `latest`.                                         |
 | `zirric-version-file` | —                                            | Read the version from this file instead. Supports `.tool-versions` and plain version files. |
 | `prerelease`          | `false`                                      | Whether `latest` may resolve to a pre-release, e.g. `v0.2.0-beta.1`.                        |
-| `forge-url`           | `https://code.knabel.dev`                    | Forgejo instance hosting the releases.                                                      |
+| `forge-url`           | `https://github.com`                         | `https://github.com` or a Forgejo/Gitea instance hosting the releases.                      |
 | `repository`          | `zirric-lang/zirric`                         | Repository that publishes the releases.                                                     |
-| `token`               | —                                            | Token for the release API and downloads, if your forge requires authentication.             |
+| `token`               | `github.token` on github.com                 | Token for the release API (and downloads on Forgejo).                                       |
 | `install-dir`         | `$RUNNER_TOOL_CACHE/zirric/<version>/<arch>` | Where the archive is extracted.                                                             |
 | `zirric-path`         | `$HOME/.zirric`                              | Exported as `ZIRRIC_PATH`, the directory zirric keeps its package registry in.              |
 | `verify-checksum`     | `true`                                       | Verify the archive against the release `checksums.txt`.                                     |
@@ -112,7 +124,7 @@ Zirric resolves dependencies into `$ZIRRIC_PATH/registry` (default
 git dependencies through its `Cavefile`:
 
 ```yaml
-- uses: https://code.knabel.dev/zirric-lang/setup-action@v1
+- uses: zirric-lang/setup-action@v1
 - uses: actions/cache@v4
   with:
     path: ~/.zirric/registry
@@ -126,9 +138,9 @@ git dependencies through its `Cavefile`:
   ```yaml
   jobs:
     test:
-      runs-on: docker
+      runs-on: ubuntu-latest
       container:
-        image: code.knabel.dev/zirric-lang/zirric:latest
+        image: ghcr.io/zirric-lang/zirric:latest
   ```
 
   Note that the image's entrypoint is `zirric` itself and it runs as UID 10001.
@@ -159,8 +171,8 @@ binary with `zirric --help` rather than asking it for its version.
 ZIRRIC_SETUP_VERSION=latest ./scripts/setup-zirric.sh
 ```
 
-The workflows in `.forgejo/workflows/` and `.github/workflows/` exercise the
-action against `latest`, a pinned tag and a version file.
+The workflow in `.github/workflows/` exercises the action on Linux, macOS and
+Windows against `latest`, a pinned tag and a version file.
 
 ## License
 

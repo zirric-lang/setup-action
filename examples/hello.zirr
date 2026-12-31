@@ -1,4 +1,4 @@
 import fmt
 import os
 
-fmt.fprintln("hello from zirric", os.stdout())
+fmt.fprintln(os.stdout(), "hello from zirric")

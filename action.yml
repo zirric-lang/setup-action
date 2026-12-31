@@ -26,15 +26,20 @@ inputs:
     required: false
     default: "false"
   forge-url:
-    description: Base URL of the Forgejo or GitHub instance hosting the zirric releases.
+    description: >-
+      Base URL of the forge hosting the zirric releases: `https://github.com`, or
+      the URL of a Forgejo/Gitea instance that mirrors them.
     required: false
-    default: https://code.knabel.dev
+    default: https://github.com
   repository:
     description: Repository that publishes the zirric releases.
     required: false
     default: zirric-lang/zirric
   token:
-    description: Token used for the release API and downloads, if the forge requires authentication.
+    description: >-
+      Token for the release API (and, on Forgejo, the downloads). On github.com
+      the workflow's own token is used for the API when this is empty, to avoid
+      the low rate limit of unauthenticated requests.
     required: false
     default: ""
   install-dir:
@@ -87,6 +92,7 @@ runs:
         ZIRRIC_SETUP_FORGE_URL: ${{ inputs.forge-url }}
         ZIRRIC_SETUP_REPOSITORY: ${{ inputs.repository }}
         ZIRRIC_SETUP_TOKEN: ${{ inputs.token }}
+        ZIRRIC_SETUP_GITHUB_TOKEN: ${{ github.token }}
         ZIRRIC_SETUP_INSTALL_DIR: ${{ inputs.install-dir }}
         ZIRRIC_SETUP_ZIRRIC_PATH: ${{ inputs.zirric-path }}
         ZIRRIC_SETUP_VERIFY_CHECKSUM: ${{ inputs.verify-checksum }}

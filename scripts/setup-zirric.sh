@@ -4,13 +4,16 @@
 # Inputs are passed as environment variables (see action.yml):
 #   ZIRRIC_SETUP_VERSION, ZIRRIC_SETUP_VERSION_FILE, ZIRRIC_SETUP_PRERELEASE,
 #   ZIRRIC_SETUP_FORGE_URL, ZIRRIC_SETUP_REPOSITORY, ZIRRIC_SETUP_TOKEN,
-#   ZIRRIC_SETUP_INSTALL_DIR, ZIRRIC_SETUP_ZIRRIC_PATH, ZIRRIC_SETUP_VERIFY_CHECKSUM
+#   ZIRRIC_SETUP_INSTALL_DIR, ZIRRIC_SETUP_ZIRRIC_PATH, ZIRRIC_SETUP_VERIFY_CHECKSUM,
+#   ZIRRIC_SETUP_GITHUB_TOKEN (the workflow's own token, only sent to the GitHub API)
+#
+# Releases are fetched from GitHub (github.com) or from a Forgejo/Gitea instance.
 set -euo pipefail
 
 VERSION_INPUT="${ZIRRIC_SETUP_VERSION:-latest}"
 VERSION_FILE="${ZIRRIC_SETUP_VERSION_FILE:-}"
 ALLOW_PRERELEASE="${ZIRRIC_SETUP_PRERELEASE:-false}"
-FORGE_URL="${ZIRRIC_SETUP_FORGE_URL:-https://code.knabel.dev}"
+FORGE_URL="${ZIRRIC_SETUP_FORGE_URL:-https://github.com}"
 REPOSITORY="${ZIRRIC_SETUP_REPOSITORY:-zirric-lang/zirric}"
 TOKEN="${ZIRRIC_SETUP_TOKEN:-}"
 INSTALL_DIR_INPUT="${ZIRRIC_SETUP_INSTALL_DIR:-}"
@@ -18,23 +21,46 @@ ZIRRIC_HOME_INPUT="${ZIRRIC_SETUP_ZIRRIC_PATH:-}"
 VERIFY_CHECKSUM="${ZIRRIC_SETUP_VERIFY_CHECKSUM:-true}"
 
 FORGE_URL="${FORGE_URL%/}"
-API="${FORGE_URL}/api/v1/repos/${REPOSITORY}"
+case "$FORGE_URL" in
+  https://github.com|https://www.github.com|http://github.com)
+    FORGE=github
+    FORGE_URL=https://github.com
+    API="https://api.github.com/repos/${REPOSITORY}"
+    RELEASES_QUERY="per_page=50"
+    # Unauthenticated GitHub API calls share a small per-IP rate limit, which
+    # hosted runners hit quickly. Fall back to the workflow's own token, but only
+    # when the workflow itself runs on github.com.
+    if [ -z "$TOKEN" ] && [ "${GITHUB_SERVER_URL:-}" = "https://github.com" ]; then
+      TOKEN="${ZIRRIC_SETUP_GITHUB_TOKEN:-}"
+    fi
+    # Release assets are public and redirect to a CDN; never send the token there.
+    DOWNLOAD_TOKEN=""
+    ;;
+  *)
+    FORGE=forgejo
+    API="${FORGE_URL}/api/v1/repos/${REPOSITORY}"
+    RELEASES_QUERY="limit=50&draft=false"
+    DOWNLOAD_TOKEN="$TOKEN"
+    ;;
+esac
 
 info() { printf 'zirric-setup: %s\n' "$*"; }
 die() { printf 'zirric-setup: error: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 is_true() { case "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')" in true|yes|1|on) return 0 ;; *) return 1 ;; esac; }
 
-# http <url> <output-file>; "-" writes to stdout.
+# http <url> <output-file> [token]; "-" writes to stdout.
 http() {
-  local url="$1" out="${2:--}"
+  local url="$1" out="${2:--}" token="${3:-}"
   if have curl; then
     local args=(--fail --silent --show-error --location --retry 3 --retry-delay 2 --connect-timeout 20 --output "$out")
-    [ -n "$TOKEN" ] && args+=(--header "Authorization: token ${TOKEN}")
+    [ -n "$token" ] && args+=(--header "Authorization: token ${token}")
+    [ "$FORGE" = github ] && args+=(--header "Accept: application/vnd.github+json")
     curl "${args[@]}" "$url"
   elif have wget; then
     local args=(--quiet --tries=3 --timeout=20 -O "$out")
-    [ -n "$TOKEN" ] && args+=(--header="Authorization: token ${TOKEN}")
+    [ -n "$token" ] && args+=(--header="Authorization: token ${token}")
+    [ "$FORGE" = github ] && args+=(--header="Accept: application/vnd.github+json")
     wget "${args[@]}" "$url"
   else
     die "neither curl nor wget is available"
@@ -59,26 +85,39 @@ read_version_file() {
   printf '%s' "$line"
 }
 
+# list_releases <json> -> "<tag> <draft> <prerelease>" per release, newest first.
+# Works on both the compact Forgejo and the pretty-printed GitHub responses
+# without needing jq.
+list_releases() {
+  printf '%s' "$1" \
+    | grep -oE '"(tag_name|draft|prerelease)"[[:space:]]*:[[:space:]]*("[^"]*"|true|false)' \
+    | sed -E 's/^"([a-z_]+)"[[:space:]]*:[[:space:]]*"?([^"]*)"?$/\1 \2/' \
+    | awk '
+        $1 == "tag_name"   { tag = $2; draft = ""; pre = "" }
+        $1 == "draft"      { draft = $2 }
+        $1 == "prerelease" { pre = $2 }
+        tag != "" && draft != "" && pre != "" { print tag, draft, pre; tag = "" }
+      '
+}
+
 # resolve_latest -> newest non-draft release tag
 resolve_latest() {
-  local json tags flags pair tag flag
-  json="$(http "${API}/releases?limit=50&draft=false" -)" \
+  local json releases tag draft pre
+  json="$(http "${API}/releases?${RELEASES_QUERY}" - "$TOKEN")" \
     || die "could not list releases of ${REPOSITORY} at ${FORGE_URL}"
-  tags="$(printf '%s' "$json" | grep -o '"tag_name":"[^"]*"' | sed 's/.*:"//; s/"$//')"
-  [ -n "$tags" ] || die "no releases found for ${REPOSITORY} at ${FORGE_URL}"
+  releases="$(list_releases "$json")"
+  [ -n "$releases" ] || die "no releases found for ${REPOSITORY} at ${FORGE_URL}"
 
-  if is_true "$ALLOW_PRERELEASE"; then
-    printf '%s' "$tags" | head -n 1
-    return 0
-  fi
-
-  flags="$(printf '%s' "$json" | grep -oE '"prerelease":(true|false)' | sed 's/.*://')"
-  while IFS=' ' read -r tag flag; do
-    [ "$flag" = "false" ] || continue
+  while IFS=' ' read -r tag draft pre; do
+    [ "$draft" = "false" ] || continue
+    if [ "$pre" = "true" ] && ! is_true "$ALLOW_PRERELEASE"; then continue; fi
     printf '%s' "$tag"
     return 0
-  done < <(paste -d' ' <(printf '%s\n' "$tags") <(printf '%s\n' "$flags"))
+  done <<<"$releases"
 
+  if is_true "$ALLOW_PRERELEASE"; then
+    die "no published release found for ${REPOSITORY} at ${FORGE_URL}"
+  fi
   die "no stable release found for ${REPOSITORY}; set prerelease: true to allow pre-releases, or pin a tag"
 }
 
@@ -157,11 +196,11 @@ else
 
   DOWNLOAD_URL="${FORGE_URL}/${REPOSITORY}/releases/download/${TAG}/${ARCHIVE}"
   info "downloading ${DOWNLOAD_URL}"
-  http "$DOWNLOAD_URL" "${TMP_DIR}/${ARCHIVE}" \
+  http "$DOWNLOAD_URL" "${TMP_DIR}/${ARCHIVE}" "$DOWNLOAD_TOKEN" \
     || die "could not download ${ARCHIVE} for ${TAG}; check that the release exists and ships ${OS}/${ARCH} archives"
 
   if is_true "$VERIFY_CHECKSUM"; then
-    if http "${FORGE_URL}/${REPOSITORY}/releases/download/${TAG}/checksums.txt" "${TMP_DIR}/checksums.txt"; then
+    if http "${FORGE_URL}/${REPOSITORY}/releases/download/${TAG}/checksums.txt" "${TMP_DIR}/checksums.txt" "$DOWNLOAD_TOKEN"; then
       expected="$(awk -v name="$ARCHIVE" '$2 == name || $2 == "*" name {print $1}' "${TMP_DIR}/checksums.txt" | head -n 1)"
       [ -n "$expected" ] || die "checksums.txt of ${TAG} has no entry for ${ARCHIVE}"
       actual="$(sha256_of "${TMP_DIR}/${ARCHIVE}")" \
